@@ -57,6 +57,32 @@ def check_success(page) -> bool:
         return False
 
 
+def dismiss_blocking_dialog(page) -> bool:
+    """로그인 버튼 클릭 등을 가로막는, 예기치 않은 확인/알림 팝업(jQuery UI 스타일
+    .ui-dialog)을 닫는다. check_popup()은 iframe 안의 특정 문구("이미 로그인된
+    계정입니다")만 찾기 때문에, 메인 페이지에 뜨는 다른 종류의 확인 팝업(예:
+    세션 중복 확인 등)은 잡아내지 못해 클릭이 영구히 막히는 문제가 있었다.
+    이 함수는 그런 팝업을 문구와 무관하게 범용으로 감지해 버튼을 눌러 닫는다."""
+    try:
+        dialogs = page.locator(".ui-dialog:visible").all()
+    except Exception:
+        return False
+    closed = False
+    for dialog in dialogs:
+        try:
+            buttons = dialog.locator("button:visible, a.ui-button:visible, a:visible").all()
+            for btn in buttons:
+                try:
+                    btn.click(timeout=1500)
+                    closed = True
+                    break
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return closed
+
+
 def login(page, krx_id, krx_pw) -> bool:
     """KRX 로그인"""
     print("[로그인] 로그인 페이지 이동 중...")
@@ -93,12 +119,16 @@ def login(page, krx_id, krx_pw) -> bool:
             print(f"[로그인] 시도 {attempt+1}/5 - 자격증명 입력 중...")
             login_frame.locator("input[name='mbrId']").fill(krx_id)
             login_frame.locator("input[name='pw']").fill(krx_pw)
+            if dismiss_blocking_dialog(page):
+                print("[로그인] ⚠ 예기치 못한 확인 팝업 감지 - 닫고 재시도")
+                page.wait_for_timeout(500)
             login_frame.get_by_role("link", name="로그인", exact=True).click(timeout=5000)
         except Exception as e:
             print(f"[로그인] 입력/클릭 실패: {e}")
+            if dismiss_blocking_dialog(page):
+                print("[로그인] ⚠ 확인 팝업을 닫았습니다 - 바로 재시도")
             page.wait_for_timeout(1000)
             continue
-
         for _ in range(16):
             page.wait_for_timeout(500)
             if check_success(page):
@@ -108,6 +138,7 @@ def login(page, krx_id, krx_pw) -> bool:
                 break
 
     print("[로그인] ✗ 최대 시도 횟수 초과", file=sys.stderr)
+    save_debug_snapshot(page, "전체", "login_failed")
     return False
 
 
