@@ -76,11 +76,12 @@ def merge_data(existing: pd.DataFrame | None, new: pd.DataFrame | None) -> pd.Da
     return combined
 
 
-def period_bounds(calc_date: pd.Timestamp, months: int) -> tuple[pd.Timestamp, pd.Timestamp]:
-    """문서 4장 규칙에 따른 달력 기준 산정기간 산출."""
-    next_day = calc_date + timedelta(days=1)
-    is_month_end = next_day.month != calc_date.month  # 다음날이 다른 달이면 월말
-
+def period_bounds(calc_date: pd.Timestamp, months: int, is_month_end: bool) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """문서 4장 규칙에 따른 달력 기준 산정기간 산출.
+    is_month_end는 '그 달의 마지막 거래일인지'를 호출부(compute_all)에서
+    실제 데이터 기준으로 판정해 전달받는다 (달력상 다음날의 월이 다른지로
+    판정하면, 월말이 주말/공휴일과 겹쳐 실제 마지막 거래일이 달력 말일보다
+    며칠 이른 경우를 '월말 아님'으로 잘못 판정하게 됨)."""
     if is_month_end:
         if months == 2:
             start = (calc_date.replace(day=1) - relativedelta(months=1)).replace(day=1)
@@ -112,11 +113,16 @@ def compute_all(df: pd.DataFrame, baseline_date: pd.Timestamp = DEFAULT_BASELINE
     """전체 이력에 대해 VWAP·기준주가를 계산한다(데이터가 부족한 초기 구간은 NaN).
     baseline_date: 상승률 산정 기준일 (회사별로 다를 수 있음 - 예: 상장일이 늦은 회사)."""
     df = df.sort_values("날짜").reset_index(drop=True)
+    # 실제 데이터 기준 '그 달의 마지막 거래일' 집합을 미리 구해둔다 (달력상 월말이
+    # 주말/공휴일과 겹쳐 마지막 거래일이 달력 말일보다 이른 경우를 정확히 잡아내기 위함).
+    month_end_dates = set(df.groupby(df["날짜"].dt.to_period("M"))["날짜"].max())
+
     rows = []
     for _, row in df.iterrows():
         calc_date = row["날짜"]
-        start2, end2 = period_bounds(calc_date, 2)
-        start1, end1 = period_bounds(calc_date, 1)
+        is_month_end = calc_date in month_end_dates
+        start2, end2 = period_bounds(calc_date, 2, is_month_end)
+        start1, end1 = period_bounds(calc_date, 1, is_month_end)
 
         vwap2 = vwap(df, start2, end2)
         vwap1 = vwap(df, start1, end1)
