@@ -1,0 +1,44 @@
+name: 누적 데이터 소급 재계산 (1회성)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true면 파일을 바꾸지 않고 변경 내역만 로그로 출력"
+        default: "true"
+        type: choice
+        options: ["true", "false"]
+
+permissions:
+  contents: write
+
+jobs:
+  recompute:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 패키지 설치
+        run: pip install pandas openpyxl python-dateutil
+
+      - name: 소급 재계산
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 scripts/recompute_history.py --dry-run
+          else
+            python3 scripts/recompute_history.py
+          fi
+
+      - name: 변경된 누적 데이터 커밋
+        if: ${{ inputs.dry_run == 'false' }}
+        run: |
+          git config user.name "krx-report-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/*.xlsx
+          git diff --cached --quiet || git commit -m "월말 기준주가 버그 수정에 따른 과거 데이터 소급 재계산"
+          git pull --rebase origin main
+          git push
