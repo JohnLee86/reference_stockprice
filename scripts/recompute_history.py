@@ -30,7 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CALC_COLS = ["2개월VWAP", "1개월VWAP", "5영업일VWAP", "기준주가"]
 
 
-def recompute_company(company: str, baseline_date: str, data_dir: Path, dry_run: bool) -> bool:
+def recompute_company(company: str, baseline_date: str, data_dir: Path, dry_run: bool,
+                      close_overrides: dict | None = None) -> bool:
     path = data_dir / f"{company}_일별_기준주가.xlsx"
     if not path.exists():
         print(f"[{company}] ⚠ 파일 없음 - 건너뜀: {path}")
@@ -40,6 +41,15 @@ def recompute_company(company: str, baseline_date: str, data_dir: Path, dry_run:
     old["날짜"] = pd.to_datetime(old["날짜"])
     raw = old[crp.REQUIRED_COLS].copy()
     raw = raw.drop_duplicates(subset="날짜", keep="last").sort_values("날짜").reset_index(drop=True)
+
+    # 원자료 종가 수동 보정 (config.json의 "close_overrides": {"YYYY-MM-DD": 종가})
+    for d, close in (close_overrides or {}).items():
+        mask = raw["날짜"] == pd.Timestamp(d)
+        if mask.any():
+            print(f"[{company}] 종가 보정 {d}: {raw.loc[mask, '종가'].iloc[0]} -> {close}")
+            raw.loc[mask, "종가"] = close
+        else:
+            print(f"[{company}] ⚠ 보정 대상 날짜가 데이터에 없음: {d}")
 
     new, baseline_price = crp.compute_all(raw, pd.Timestamp(baseline_date))
 
@@ -83,7 +93,7 @@ def main():
     ok = 0
     for entry in companies:
         if recompute_company(entry["company"], entry.get("baseline_date", "2025-10-14"),
-                             data_dir, args.dry_run):
+                             data_dir, args.dry_run, entry.get("close_overrides")):
             ok += 1
     print(f"\n완료: {ok}/{len(companies)}개 회사 처리" + (" (dry-run, 파일 변경 없음)" if args.dry_run else ""))
 
