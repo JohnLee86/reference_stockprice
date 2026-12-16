@@ -76,6 +76,27 @@ def merge_data(existing: pd.DataFrame | None, new: pd.DataFrame | None) -> pd.Da
     return combined
 
 
+def _krx_holidays(years):
+    """KRX 휴장일 집합. holidays 패키지가 없으면 연말휴장일(12/31)만 반영한다."""
+    try:
+        import holidays
+
+        return set(holidays.financial_holidays("XKRX", years=years).keys())
+    except Exception:
+        return {pd.Timestamp(year=y, month=12, day=31).date() for y in years}
+
+
+def is_last_trading_day_of_month(date: pd.Timestamp) -> bool:
+    """date 이후 같은 달에 KRX 거래일(평일이면서 휴장일이 아닌 날)이 남아있지 않으면 True."""
+    date = pd.Timestamp(date).normalize()
+    month_end = date + pd.offsets.MonthEnd(0)
+    closed = _krx_holidays([date.year])
+    for d in pd.date_range(date + timedelta(days=1), month_end, freq="D"):
+        if d.weekday() < 5 and d.date() not in closed:
+            return False
+    return True
+
+
 def period_bounds(calc_date: pd.Timestamp, months: int, is_month_end: bool) -> tuple[pd.Timestamp, pd.Timestamp]:
     """문서 4장 규칙에 따른 달력 기준 산정기간 산출.
     is_month_end는 '그 달의 마지막 거래일인지'를 호출부(compute_all)에서
@@ -116,6 +137,13 @@ def compute_all(df: pd.DataFrame, baseline_date: pd.Timestamp = DEFAULT_BASELINE
     # 실제 데이터 기준 '그 달의 마지막 거래일' 집합을 미리 구해둔다 (달력상 월말이
     # 주말/공휴일과 겹쳐 마지막 거래일이 달력 말일보다 이른 경우를 정확히 잡아내기 위함).
     month_end_dates = set(df.groupby(df["날짜"].dt.to_period("M"))["날짜"].max())
+    # 단, 데이터의 마지막 날짜는 '그 달 데이터 중 최댓값'일 뿐 실제 월말 거래일이 아닐 수
+    # 있다(예: 12/16 실행 시 12/16이 12월의 최댓값). 이 날은 KRX 휴장일 달력으로
+    # 그 달에 남은 거래일이 있는지 확인해 월말 여부를 다시 판정한다.
+    if not df.empty:
+        last_date = df["날짜"].max()
+        if not is_last_trading_day_of_month(last_date):
+            month_end_dates.discard(last_date)
 
     rows = []
     for _, row in df.iterrows():
